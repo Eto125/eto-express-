@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "start": "servor --reload",
+    "build": "mkdir -p dist && cp index.html menu.html restaurants.html checkout.html contact.html admin.html dish.html styles.css dist/ && cp -r js dist/js"
+  },
+  "dependencies": {
+    "servor": "^4.0.2"
+  }
+}

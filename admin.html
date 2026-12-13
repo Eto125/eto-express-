@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Owner panel — ETO Express</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <h1>Owner panel</h1>
+          <p>Edit the menu, prices, sellers and view incoming orders.</p>
+        </div>
+      </section>
+
+      <div class="admin-wrap" id="admin-root">
+        <div class="loading-skeleton"></div>
+      </div>
+    </main>
+
+    <script type="module">
+      import { renderHeader, supabase, fetchMenuData, fetchSellers, fetchConfig, formatUsd, escapeHtml, showToast } from './js/shared.js';
+      renderHeader('/admin');
+      // Header/footer render above; the rest of this page is admin-only logic.
+      document.querySelector('main').insertAdjacentElement('afterbegin', document.querySelector('.admin-wrap'));
+
+      let passcode = sessionStorage.getItem('eto-passcode') || '';
+      let categories = [];
+      let items = [];
+      let sellers = [];
+      let config = null;
+      let tab = 'orders';
+
+      const root = document.getElementById('admin-root');
+
+      function save() { sessionStorage.setItem('eto-passcode', passcode); }
+      function fail(err) {
+        const msg = String(err?.message || err);
+        showToast(msg.includes('authorized') || msg.includes('passcode') ? 'Passcode check failed.' : msg, true);
+        throw err;
+      }
+
+      /* ---------- login ---------- */
+      async function renderLogin(msg = '') {
+        root.innerHTML = `
+          <div class="panel" style="max-width:460px; margin:2rem auto">
+            <h2 style="font-size:1.1rem">Owner sign-in</h2>
+            <p class="muted" style="font-size:0.9rem">Enter your owner passcode to manage the menu, prices and orders.</p>
+            ${msg ? `<div class="notice">${escapeHtml(msg)}</div>` : ''}
+            <form id="login-form">
+              <div class="field">
+                <label for="pc">Passcode</label>
+                <input id="pc" type="password" autocomplete="current-password" required />
+              </div>
+              <button class="btn btn-primary" style="width:100%" type="submit">Sign in</button>
+            </form>
+          </div>`;
+        document.getElementById('login-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          passcode = document.getElementById('pc').value;
+          try {
+            const { data, error } = await supabase.rpc('verify_owner_passcode', { secret_passcode: passcode });
+            if (error) throw error;
+            if (!data) { showToast('Wrong passcode.', true); return; }
+            save();
+            await loadAll();
+            renderAdmin();
+            const { data: hasDefault } = await supabase.rpc('verify_owner_passcode', { secret_passcode: 'eto-admin-2026' });
+            if (hasDefault && passcode === 'eto-admin-2026') {
+              showToast('Welcome! Please change the default passcode in the Settings tab.', true);
+            }
+          } catch (err) {
+            console.error(err);
+            showToast('Sign-in failed. Try again.', true);
+          }
+        });
+      }
+
+      /* ---------- data ---------- */
+      async function loadAll() {
+        const [menu, sellerList, cfg] = await Promise.all([fetchMenuData(), fetchSellers(), fetchConfig()]);
+        categories = menu.categories;
+        items = menu.items;
+        sellers = sellerList;
+        config = cfg;
+      }
+
+      /* ---------- admin shell ---------- */
+      function renderAdmin() {
+        root.innerHTML = `
+          <div class="admin-tabs">
+            <button class="admin-tab ${tab === 'orders' ? 'active' : ''}" data-tab="orders">Orders</button>
+            <button class="admin-tab ${tab === 'menu' ? 'active' : ''}" data-tab="menu">Menu & prices</button>
+            <button class="admin-tab ${tab === 'sellers' ? 'active' : ''}" data-tab="sellers">Sellers</button>
+            <button class="admin-tab ${tab === 'settings' ? 'active' : ''}" data-tab="settings">Settings</button>
+            <button class="btn btn-ghost" id="logout" style="margin-left:auto">Sign out</button>
+          </div>
+          <div id="tab-content"></div>`;
+        root.querySelectorAll('[data-tab]').forEach((b) =>
+          b.addEventListener('click', () => { tab = b.dataset.tab; renderAdmin(); }));
+        document.getElementById('logout').addEventListener('click', () => {
+          passcode = ''; save(); renderLogin();
+        });
+        ({ orders: renderOrders, menu: renderMenu, sellers: renderSellers, settings: renderSettings }[tab])();
+      }
+
+      /* ---------- orders tab ---------- */
+      async function renderOrders() {
+        const el = document.getElementById('tab-content');
+        el.innerHTML = '<div class="loading-skeleton"></div>';
+        try {
+          const { data: orders, error } = await supabase.rpc('admin_get_orders', { secret_passcode: passcode });
+          if (error) throw error;
+          if (!orders || orders.length === 0) {
+            el.innerHTML = '<div class="panel"><p class="muted">No orders yet. Orders placed at checkout appear here.</p></div>';
+            return;
+          }
+          const STATUS = ['new', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
+          const LABEL = {
+            new: 'New', confirmed: 'Confirmed', preparing: 'Preparing',
+            out_for_delivery: 'Out for delivery', delivered: 'Delivered', cancelled: 'Cancelled',
+          };
+          el.innerHTML = `
+            <div style="overflow-x:auto">
+            <table class="admin-table">
+              <thead><tr><th>Placed</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead>
+              <tbody>
+                ${orders.map((o) => `
+                  <tr>
+                    <td>${new Date(o.created_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</td>
+                    <td><strong>${escapeHtml(o.customer_name)}</strong><br/><span class="muted">${escapeHtml(o.customer_phone)}</span><br/><span class="muted">${escapeHtml(o.delivery_address)}</span>${o.notes ? `<br/><span class="muted">Note: ${escapeHtml(o.notes)}</span>` : ''}</td>
+                    <td>${(o.items || []).map((i) => `${escapeHtml(i.name)} × ${i.qty}`).join('<br/>')}</td>
+                    <td><strong>${formatUsd(o.total_usd)}</strong><br/><span class="muted">${Number(o.total_zwg).toLocaleString('en-ZW')} ZWG</span></td>
+                    <td>
+                      <span class="status-pill status-${o.status}">${LABEL[o.status] || o.status}</span><br/>
+                      <select data-status="${o.id}" style="margin-top:0.4rem; padding:0.3rem">
+                        ${STATUS.map((s) => `<option value="${s}" ${s === o.status ? 'selected' : ''}>${LABEL[s]}</option>`).join('')}
+                      </select>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table></div>`;
+          el.querySelectorAll('[data-status]').forEach((sel) =>
+            sel.addEventListener('change', async () => {
+              try {
+                const { error } = await supabase.rpc('admin_update_order_status', { p_id: sel.dataset.status, p_status: sel.value, secret_passcode: passcode });
+                if (error) throw error;
+                showToast('Order status updated');
+                renderOrders();
+              } catch (err) { fail(err); }
+            }));
+        } catch (err) { fail(err); el.innerHTML = '<div class="panel"><p class="muted">Could not load orders.</p></div>'; }
+      }
+
+      /* ---------- menu tab ---------- */
+      function itemFormHtml(item = {}, idPrefix = 'mi') {
+        return `
+          <form class="inline-form" id="${idPrefix}-form">
+            <div class="field"><label>Name</label><input name="name" required value="${escapeHtml(item.name || '')}"/></div>
+            <div class="field"><label>Category</label>
+              <select name="category_id">
+                <option value="">— none —</option>
+                ${categories.map((c) => `<option value="${c.id}" ${item.category_id === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+              </select></div>
+            <div class="field full"><label>Description</label><input name="description" value="${escapeHtml(item.description || '')}"/></div>
+            <div class="field"><label>Price USD</label><input name="price_usd" type="number" step="0.01" min="0" required value="${item.price_usd ?? ''}"/></div>
+            <div class="field"><label>Price ZWG (optional)</label><input name="price_zwg" type="number" step="0.01" min="0" value="${item.price_zwg ?? ''}"/></div>
+            <div class="field full"><label>Photo URL (optional)</label><input name="image_url" value="${escapeHtml(item.image_url || '')}" placeholder="https://…"/></div>
+            <div class="field"><label>Seller</label>
+              <select name="seller_id">
+                <option value="">— none —</option>
+                ${sellers.map((s) => `<option value="${s.id}" ${item.seller_id === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
+              </select></div>
+            <div class="field"><label>Available</label>
+              <select name="is_available">
+                <option value="true" ${item.is_available !== false ? 'selected' : ''}>Yes</option>
+                <option value="false" ${item.is_available === false ? 'selected' : ''}>No</option>
+              </select></div>
+            <input type="hidden" name="id" value="${item.id || ''}"/>
+            <div class="full" style="display:flex; gap:0.6rem">
+              <button class="btn btn-primary" type="submit">Save</button>
+              <button class="btn btn-ghost" type="button" data-cancel>Cancel</button>
+              ${item.id ? '<button class="btn btn-danger" type="button" data-delete>Delete</button>' : ''}
+            </div>
+          </form>`;
+      }
+
+      function collectForm(form) {
+        const fd = new FormData(form);
+        return {
+          p_id: fd.get('id') || null,
+          p_name: fd.get('name'),
+          p_description: fd.get('description') || null,
+          p_price_usd: fd.get('price_usd'),
+          p_price_zwg: fd.get('price_zwg') || null,
+          p_image_url: fd.get('image_url') || null,
+          p_category_id: fd.get('category_id') || null,
+          p_seller_id: fd.get('seller_id') || null,
+          p_is_available: fd.get('is_available') === 'true',
+          p_sort_order: 0,
+          secret_passcode: passcode,
+        };
+      }
+
+      function renderMenu() {
+        const el = document.getElementById('tab-content');
+        el.innerHTML = `
+          <div class="panel" style="margin-bottom:1.2rem">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap">
+              <div><h2 style="font-size:1.1rem; margin:0">Menu items (${items.length})</h2>
+              <p class="muted" style="margin:0.2rem 0 0; font-size:0.86rem">Items marked "Example" are samples — edit them into your real menu.</p></div>
+              <button class="btn btn-primary" id="add-item">+ Add item</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto">
+          <table class="admin-table">
+            <thead><tr><th>Dish</th><th>Category</th><th>Price USD</th><th>Price ZWG</th><th>Available</th><th></th></tr></thead>
+            <tbody>
+              ${items.map((i) => `
+                <tr data-row="${i.id}">
+                  <td><strong>${escapeHtml(i.name)}</strong>${i.is_sample ? ' <span class="sample-chip">Example</span>' : ''}<br/><span class="muted" style="font-size:0.8rem">${escapeHtml(i.description || '')}</span></td>
+                  <td>${escapeHtml(i.categories?.name || '—')}</td>
+                  <td>${formatUsd(i.price_usd)}</td>
+                  <td>${i.price_zwg ? Number(i.price_zwg).toLocaleString('en-ZW') : '—'}</td>
+                  <td>${i.is_available ? 'Yes' : 'No'}</td>
+                  <td><button class="btn btn-ghost" data-edit="${i.id}">Edit</button></td>
+                </tr>`).join('')}
+            </tbody>
+          </table></div>
+          <div id="editor" class="panel mt-2" style="display:none"></div>`;
+
+        const editor = document.getElementById('editor');
+
+        document.getElementById('add-item').addEventListener('click', () => {
+          editor.style.display = 'block';
+          editor.innerHTML = '<h3 style="margin-bottom:0.8rem">New menu item</h3>' + itemFormHtml({}, 'new');
+          editor.scrollIntoView({ behavior: 'smooth' });
+          wireForm(editor.querySelector('form'), null);
+        });
+
+        el.querySelectorAll('[data-edit]').forEach((b) =>
+          b.addEventListener('click', () => {
+            const item = items.find((i) => i.id === b.dataset.edit);
+            editor.style.display = 'block';
+            editor.innerHTML = `<h3 style="margin-bottom:0.8rem">Edit: ${escapeHtml(item.name)}</h3>` + itemFormHtml(item, item.id.slice(0, 8));
+            editor.scrollIntoView({ behavior: 'smooth' });
+            wireForm(editor.querySelector('form'), item);
+          }));
+
+        function wireForm(form, item) {
+          form.querySelector('[data-cancel]').addEventListener('click', () => { editor.style.display = 'none'; });
+          const del = form.querySelector('[data-delete]');
+          if (del) del.addEventListener('click', async () => {
+            if (!confirm(`Delete "${item.name}"? This cannot be undone.`)) return;
+            try {
+              const { error } = await supabase.rpc('admin_delete_menu_item', { p_id: item.id, secret_passcode: passcode });
+              if (error) throw error;
+              showToast('Item deleted');
+              await loadAll(); renderMenu();
+            } catch (err) { fail(err); }
+          });
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const payload = collectForm(form);
+            if (payload.p_price_zwg === null && payload.p_price_usd !== null) {
+              payload.p_price_zwg = Number(payload.p_price_usd) * Number(config?.usd_to_zwg_rate || 26);
+            }
+            try {
+              const { error } = await supabase.rpc('admin_upsert_menu_item', payload);
+              if (error) throw error;
+              showToast('Saved');
+              await loadAll(); renderMenu();
+            } catch (err) { fail(err); }
+          });
+        }
+      }
+
+      /* ---------- sellers tab ---------- */
+      function renderSellers() {
+        const el = document.getElementById('tab-content');
+        el.innerHTML = `
+          <div class="panel" style="margin-bottom:1.2rem">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap">
+              <h2 style="font-size:1.1rem; margin:0">Sellers (${sellers.length})</h2>
+              <button class="btn btn-primary" id="add-seller">+ Add seller</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto">
+          <table class="admin-table">
+            <thead><tr><th>Name</th><th>Area</th><th>Description</th><th>Active</th><th></th></tr></thead>
+            <tbody>
+              ${sellers.map((s) => `
+                <tr>
+                  <td><strong>${escapeHtml(s.name)}</strong>${s.is_sample ? ' <span class="sample-chip">Example</span>' : ''}</td>
+                  <td>${escapeHtml(s.area || '—')}</td>
+                  <td class="muted">${escapeHtml(s.description || '')}</td>
+                  <td>${s.is_active ? 'Yes' : 'No'}</td>
+                  <td><button class="btn btn-ghost" data-edit="${s.id}">Edit</button></td>
+                </tr>`).join('')}
+            </tbody>
+          </table></div>
+          <div id="seller-editor" class="panel mt-2" style="display:none"></div>`;
+
+        const editor = document.getElementById('seller-editor');
+
+        function sellerForm(s = {}) {
+          return `
+            <form class="inline-form">
+              <input type="hidden" name="id" value="${s.id || ''}"/>
+              <div class="field"><label>Name</label><input name="name" required value="${escapeHtml(s.name || '')}"/></div>
+              <div class="field"><label>Area</label><input name="area" value="${escapeHtml(s.area || '')}" placeholder="e.g. Mbizo"/></div>
+              <div class="field full"><label>Description</label><input name="description" value="${escapeHtml(s.description || '')}"/></div>
+              <div class="field full"><label>Photo URL (optional)</label><input name="image_url" value="${escapeHtml(s.image_url || '')}" placeholder="https://…"/></div>
+              <div class="field"><label>Active</label>
+                <select name="is_active">
+                  <option value="true" ${s.is_active !== false ? 'selected' : ''}>Yes</option>
+                  <option value="false" ${s.is_active === false ? 'selected' : ''}>No</option>
+                </select></div>
+              <div class="full" style="display:flex; gap:0.6rem">
+                <button class="btn btn-primary" type="submit">Save</button>
+                <button class="btn btn-ghost" type="button" data-cancel>Cancel</button>
+                ${s.id ? '<button class="btn btn-danger" type="button" data-delete>Delete</button>' : ''}
+              </div>
+            </form>`;
+        }
+
+        document.getElementById('add-seller').addEventListener('click', () => {
+          editor.style.display = 'block';
+          editor.innerHTML = '<h3 style="margin-bottom:0.8rem">New seller</h3>' + sellerForm();
+          wireForm(null);
+        });
+        el.querySelectorAll('[data-edit]').forEach((b) =>
+          b.addEventListener('click', () => {
+            const s = sellers.find((x) => x.id === b.dataset.edit);
+            editor.style.display = 'block';
+            editor.innerHTML = `<h3 style="margin-bottom:0.8rem">Edit: ${escapeHtml(s.name)}</h3>` + sellerForm(s);
+            wireForm(s);
+          }));
+
+        function wireForm(s) {
+          const form = editor.querySelector('form');
+          form.querySelector('[data-cancel]').addEventListener('click', () => { editor.style.display = 'none'; });
+          const del = form.querySelector('[data-delete]');
+          if (del) del.addEventListener('click', async () => {
+            if (!confirm(`Delete "${s.name}"? Dishes linked to this seller will also be removed.`)) return;
+            try {
+              const { error } = await supabase.rpc('admin_delete_seller', { p_id: s.id, secret_passcode: passcode });
+              if (error) throw error;
+              showToast('Seller deleted');
+              await loadAll(); renderSellers();
+            } catch (err) { fail(err); }
+          });
+          form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(form);
+            try {
+              const { error } = await supabase.rpc('admin_upsert_seller', {
+                p_id: fd.get('id') || null,
+                p_name: fd.get('name'),
+                p_description: fd.get('description') || null,
+                p_area: fd.get('area') || null,
+                p_image_url: fd.get('image_url') || null,
+                p_is_active: fd.get('is_active') === 'true',
+                secret_passcode: passcode,
+              });
+              if (error) throw error;
+              showToast('Saved');
+              await loadAll(); renderSellers();
+            } catch (err) { fail(err); }
+          });
+        }
+      }
+
+      /* ---------- settings tab ---------- */
+      function renderSettings() {
+        const el = document.getElementById('tab-content');
+        el.innerHTML = `
+          <div class="panel" style="max-width:560px">
+            <h2 style="font-size:1.1rem">Change passcode</h2>
+            <form id="pc-form" class="mt-1">
+              <div class="field"><label>Current passcode</label><input name="current" type="password" required/></div>
+              <div class="field"><label>New passcode (min 6 characters)</label><input name="next" type="password" required minlength="6"/></div>
+              <button class="btn btn-primary" type="submit">Update passcode</button>
+            </form>
+          </div>
+          <div class="panel mt-2" style="max-width:560px">
+            <h2 style="font-size:1.1rem">Exchange rate (USD → ZWG)</h2>
+            <p class="muted" style="font-size:0.88rem">Used to calculate ZWG prices when you save a dish without a ZWG price. Current: <strong>${Number(config?.usd_to_zwg_rate || 26).toFixed(2)}</strong></p>
+            <form id="rate-form" class="mt-1">
+              <div class="field"><label>New rate</label><input name="rate" type="number" step="0.01" min="0.01" required/></div>
+              <button class="btn btn-primary" type="submit">Update rate</button>
+            </form>
+          </div>
+          <div class="panel mt-2" style="max-width:560px">
+            <h2 style="font-size:1.1rem">WhatsApp support number</h2>
+            <p class="muted" style="font-size:0.88rem">Current: <strong>${escapeHtml(config?.whatsapp_number || '0790791582')}</strong></p>
+            <form id="wa-form" class="mt-1">
+              <div class="field"><label>New number</label><input name="number" type="tel" required value="${escapeHtml(config?.whatsapp_number || '')}"/></div>
+              <button class="btn btn-primary" type="submit">Update number</button>
+            </form>
+          </div>`;
+
+        document.getElementById('pc-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const { error } = await supabase.rpc('admin_change_passcode', {
+              current_passcode: fd.get('current'), new_passcode: fd.get('next'), secret_passcode: passcode,
+            });
+            if (error) throw error;
+            passcode = fd.get('next'); save();
+            showToast('Passcode updated — use the new one next time');
+            e.target.reset();
+          } catch (err) { fail(err); }
+        });
+
+        document.getElementById('rate-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const { error } = await supabase.rpc('admin_set_rate', {
+              current_passcode: passcode, p_rate: fd.get('rate'), secret_passcode: passcode,
+            });
+            if (error) throw error;
+            showToast('Exchange rate updated');
+            await loadAll(); renderSettings();
+          } catch (err) { fail(err); }
+        });
+
+        document.getElementById('wa-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            const { error } = await supabase.rpc('admin_set_whatsapp', {
+              current_passcode: passcode, p_number: fd.get('number'), secret_passcode: passcode,
+            });
+            if (error) throw error;
+            showToast('WhatsApp number updated');
+            await loadAll(); renderSettings();
+          } catch (err) { fail(err); }
+        });
+      }
+
+      /* ---------- boot ---------- */
+      (async function boot() {
+        try {
+          if (passcode) {
+            const { data: ok, error } = await supabase.rpc('verify_owner_passcode', { secret_passcode: passcode });
+            if (!error && ok) {
+              await loadAll();
+              renderAdmin();
+              return;
+            }
+          }
+        } catch (err) { console.error(err); }
+        renderLogin();
+      })();
+    </script>
+  </body>
+</html>

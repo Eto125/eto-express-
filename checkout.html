@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checkout — ETO Express</title>
+    <meta name="description" content="Checkout your ETO Express order — pay on delivery in Kwekwe." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <h1>Checkout</h1>
+          <p>Pay on delivery. We confirm every order by phone or WhatsApp.</p>
+        </div>
+      </section>
+
+      <div class="container section">
+        <div id="checkout-root">
+          <div class="grid grid-3">
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module">
+      import {
+        renderHeader, supabase, getCart, clearCart, cartTotals,
+        formatUsd, formatZwg, escapeHtml, showToast,
+      } from './js/shared.js';
+
+      renderHeader('/checkout');
+      const root = document.getElementById('checkout-root');
+
+      function orderSummaryHtml() {
+        const { items, total_usd, total_zwg, count } = cartTotals();
+        return `
+          <div class="panel" id="summary-panel">
+            <h2 style="font-size:1.1rem">Order summary</h2>
+            ${items.map((i) => `
+              <div class="cart-line" style="margin-bottom:0.8rem">
+                <img class="cart-thumb" src="${escapeHtml(i.image_url)}" alt="" onerror="this.style.visibility='hidden'"/>
+                <div class="cart-line-info">
+                  <h4>${escapeHtml(i.name)} × ${i.qty}</h4>
+                  <span class="line-price">${formatUsd(i.price_usd * i.qty)} · ${formatZwg(i.price_zwg * i.qty)}</span>
+                </div>
+              </div>`).join('')}
+            <hr style="border:none; border-top:1px solid var(--line); margin:0.8rem 0" />
+            <div class="cart-total-row"><span>Total (${count} item${count === 1 ? '' : 's'})</span>
+              <span>${formatUsd(total_usd)}<small>${formatZwg(total_zwg)}</small></span></div>
+          </div>`;
+      }
+
+      function renderForm() {
+        const { items } = cartTotals();
+        if (items.length === 0) {
+          root.innerHTML = `
+            <div class="panel success-panel">
+              <h2>Your cart is empty</h2>
+              <p class="muted">Add some food first, then come back to check out.</p>
+              <a class="btn btn-primary mt-2" href="menu.html">Browse menu</a>
+            </div>`;
+          return;
+        }
+
+        root.innerHTML = `
+          <div class="checkout-grid">
+            <form class="panel" id="checkout-form" novalidate>
+              <h2 style="font-size:1.1rem">Your details</h2>
+              <div class="field">
+                <label for="f-name">Full name</label>
+                <input id="f-name" name="name" type="text" autocomplete="name" required placeholder="e.g. Tendai Moyo" />
+              </div>
+              <div class="field">
+                <label for="f-phone">Phone number</label>
+                <input id="f-phone" name="phone" type="tel" autocomplete="tel" required placeholder="e.g. 077 123 4567" />
+              </div>
+              <div class="field">
+                <label for="f-address">Delivery address</label>
+                <textarea id="f-address" name="address" rows="3" required placeholder="Street, suburb, any landmark…"></textarea>
+              </div>
+              <div class="field">
+                <label for="f-notes">Notes (optional)</label>
+                <textarea id="f-notes" name="notes" rows="2" placeholder="e.g. extra hot sauce, call on arrival…"></textarea>
+              </div>
+              <div class="notice">
+                <strong>Payments not connected yet.</strong> You'll pay cash or EcoCash on delivery.
+                No payment is taken on this website.
+              </div>
+              <button class="btn btn-primary" type="submit" style="width:100%">Place order</button>
+              <p class="muted mt-1" style="font-size:0.8rem">Placing the order records it and notifies ETO Express to confirm it — nothing is charged online.</p>
+            </form>
+            ${orderSummaryHtml()}
+          </div>`;
+
+        document.getElementById('checkout-form').addEventListener('submit', onSubmit);
+      }
+
+      async function onSubmit(e) {
+        e.preventDefault();
+        const name = document.getElementById('f-name').value.trim();
+        const phone = document.getElementById('f-phone').value.trim();
+        const address = document.getElementById('f-address').value.trim();
+        const notes = document.getElementById('f-notes').value.trim();
+
+        if (!name || !phone || !address) {
+          showToast('Please fill in your name, phone number and address.', true);
+          return;
+        }
+        if (!/^(\+?263|0)\s?\d[\d\s]{6,}$/.test(phone)) {
+          showToast('Please enter a valid Zimbabwean phone number.', true);
+          return;
+        }
+
+        const { items, total_usd, total_zwg } = cartTotals();
+        if (items.length === 0) { renderForm(); return; }
+
+        const submitBtn = e.target.querySelector('button[type=submit]');
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Placing order…';
+
+        try {
+          const { data, error } = await supabase.from('orders').insert({
+            customer_name: name,
+            customer_phone: phone,
+            delivery_address: address,
+            notes: notes || null,
+            items: items.map((i) => ({
+              id: i.id, name: i.name, qty: i.qty,
+              price_usd: i.price_usd, price_zwg: i.price_zwg,
+            })),
+            total_usd, total_zwg, status: 'new',
+          }).select('id').maybeSingle();
+
+          if (error) throw error;
+
+          clearCart();
+          renderSuccess(data?.id, name);
+        } catch (err) {
+          console.error(err);
+          showToast('Could not place the order. Please try again.', true);
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Place order';
+        }
+      }
+
+      function renderSuccess(orderId, name) {
+        root.innerHTML = `
+          <div class="panel success-panel">
+            <div class="tick">✓</div>
+            <h2>Order received!</h2>
+            <p class="muted">Thank you, ${escapeHtml(name)}. Your order has been recorded and ETO Express will confirm it shortly by phone or WhatsApp.</p>
+            ${orderId ? `<div class="order-ref">Order reference: ${escapeHtml(orderId.slice(0, 8).toUpperCase())}</div>` : ''}
+            <div class="notice text-left" style="text-align:left">
+              <strong>Note:</strong> payment and delivery dispatch are not connected yet —
+              nothing has been charged. Pay on delivery when the order is confirmed.
+            </div>
+            <div style="display:flex; gap:0.7rem; justify-content:center; flex-wrap:wrap; margin-top:1rem">
+              <a class="btn btn-primary" href="menu.html">Order more food</a>
+              <a class="btn whatsapp-btn" href="https://wa.me/263790791582" target="_blank" rel="noopener">WhatsApp us</a>
+            </div>
+          </div>`;
+      }
+
+      renderForm();
+    </script>
+  </body>
+</html>

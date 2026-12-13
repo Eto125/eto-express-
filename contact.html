@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Contact — ETO Express</title>
+    <meta name="description" content="Contact ETO Express on WhatsApp 079 079 1582 for support and orders in Kwekwe." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <h1>Contact us</h1>
+          <p>Questions, big orders or a problem with delivery? We're here to help.</p>
+        </div>
+      </section>
+
+      <div class="container section">
+        <div class="contact-grid">
+          <div class="panel">
+            <h2 style="font-size:1.1rem">Chat with us on WhatsApp</h2>
+            <p class="muted">The fastest way to reach ETO Express is WhatsApp. Tap the button below to open a chat with our support team.</p>
+            <a class="btn whatsapp-btn" id="wa-link" href="https://wa.me/263790791582" target="_blank" rel="noopener">
+              WhatsApp 079 079 1582
+            </a>
+            <hr style="border:none; border-top:1px solid var(--line); margin:1.4rem 0" />
+            <h2 style="font-size:1.1rem">Delivery area</h2>
+            <p class="muted">We currently deliver across Kwekwe, Zimbabwe — including Mbizo, Chicago, Fife Avenue and the Town Centre.</p>
+            <hr style="border:none; border-top:1px solid var(--line); margin:1.4rem 0" />
+            <h2 style="font-size:1.1rem">Hours</h2>
+            <p class="muted">Every day, 09:00 – 21:00. Orders placed outside these hours are confirmed the next morning.</p>
+          </div>
+          <div class="panel">
+            <h2 style="font-size:1.1rem">Send a quick message</h2>
+            <p class="muted">Fill this in and it opens WhatsApp with your message ready to send — nothing is stored online.</p>
+            <div class="field">
+              <label for="c-name">Your name</label>
+              <input id="c-name" type="text" placeholder="e.g. Tendai" />
+            </div>
+            <div class="field">
+              <label for="c-msg">Message</label>
+              <textarea id="c-msg" rows="5" placeholder="How can we help?"></textarea>
+            </div>
+            <button class="btn btn-primary" id="send-wa" style="width:100%">Open in WhatsApp</button>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module">
+      import { renderHeader, fetchConfig } from './js/shared.js';
+
+      renderHeader('/contact');
+
+      (async function () {
+        try {
+          const config = await fetchConfig();
+          const number = (config.whatsapp_number || '0790791582').replace(/\D/g, '');
+          const intl = number.startsWith('263') ? number : '263' + number.replace(/^0/, '');
+          document.getElementById('wa-link').href = `https://wa.me/${intl}`;
+        } catch (err) {
+          console.error(err);
+        }
+
+        document.getElementById('send-wa').addEventListener('click', () => {
+          const name = document.getElementById('c-name').value.trim();
+          const msg = document.getElementById('c-msg').value.trim();
+          if (!msg) {
+            import('./js/shared.js').then((m) => m.showToast('Please type a message first.', true));
+            return;
+          }
+          const text = encodeURIComponent(`Hello ETO Express, my name is ${name || '…'}. ${msg}`);
+          window.open(`https://wa.me/263790791582?text=${text}`, '_blank', 'noopener');
+        });
+      })();
+    </script>
+  </body>
+</html>

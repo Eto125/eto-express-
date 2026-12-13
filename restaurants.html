@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restaurants & sellers — ETO Express</title>
+    <meta name="description" content="Restaurants and food sellers on ETO Express in Kwekwe, Zimbabwe." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <h1>Restaurants & sellers</h1>
+          <p>The kitchens and food sellers you can order from in Kwekwe.</p>
+        </div>
+      </section>
+
+      <div class="container section">
+        <div class="grid grid-3" id="seller-grid">
+          <div class="loading-skeleton"></div>
+          <div class="loading-skeleton"></div>
+          <div class="loading-skeleton"></div>
+          <div class="loading-skeleton"></div>
+        </div>
+        <p class="muted mt-2" style="font-size:0.85rem">Listings shown with an "Example" badge are sample listings so you can see how the page works — the owner can replace them with real sellers at any time.</p>
+      </div>
+    </main>
+
+    <script type="module">
+      import { renderHeader, fetchSellers, escapeHtml } from './js/shared.js';
+
+      renderHeader('/restaurants');
+
+      (async function load() {
+        try {
+          const sellers = await fetchSellers();
+          const grid = document.getElementById('seller-grid');
+          if (sellers.length === 0) {
+            grid.innerHTML = '<p class="muted">No sellers listed yet — check back soon.</p>';
+            return;
+          }
+          grid.innerHTML = sellers.map((s) => `
+            <article class="card">
+              <div class="card-media"><img src="${escapeHtml(s.image_url || '')}" alt="${escapeHtml(s.name)}" loading="lazy" onerror="this.parentElement.style.background='var(--green-100)'; this.remove()"/></div>
+              <div class="card-body">
+                ${s.is_sample ? '<span class="sample-chip">Example</span>' : ''}
+                <h3>${escapeHtml(s.name)}</h3>
+                <p class="muted">${escapeHtml(s.description || '')}</p>
+                ${s.area ? `<p class="muted" style="font-size:0.8rem">📍 ${escapeHtml(s.area)}, Kwekwe</p>` : ''}
+                <div class="price-row">
+                  <span class="muted" style="font-size:0.85rem">Delivers via ETO Express</span>
+                  <a class="btn btn-secondary btn-add" href="menu.html">See menu</a>
+                </div>
+              </div>
+            </article>`).join('');
+        } catch (err) {
+          console.error(err);
+          document.getElementById('seller-grid').innerHTML = '<p class="muted">Could not load sellers right now. Please refresh the page.</p>';
+        }
+      })();
+    </script>
+  </body>
+</html>

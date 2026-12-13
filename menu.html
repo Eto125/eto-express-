@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Menu — ETO Express</title>
+    <meta name="description" content="Browse the full ETO Express menu: chicken and chips, burgers, pizza, traditional meals, snacks and drinks in Kwekwe." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="page-head">
+        <div class="container">
+          <h1>Our menu</h1>
+          <p id="menu-sub">Fresh food from Kwekwe's kitchens. All prices shown in USD and ZWG.</p>
+        </div>
+      </section>
+
+      <div class="container">
+        <div class="filter-bar" id="filter-bar">
+          <input class="search-input" id="search" type="search" placeholder="Search food…" aria-label="Search food" />
+        </div>
+        <div id="menu-listing" class="section" style="padding-top:0">
+          <div class="grid grid-3" id="items-grid">
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <script type="module">
+      import { renderHeader, fetchMenuData, fetchConfig, formatUsd, formatZwg, escapeHtml, addToCart } from './js/shared.js';
+
+      renderHeader('/menu');
+
+      let categories = [];
+      let items = [];
+      let activeCat = 'all';
+      let query = '';
+
+      const params = new URLSearchParams(location.search);
+      const initialCat = params.get('cat');
+
+      function chipBar() {
+        const bar = document.getElementById('filter-bar');
+        const search = document.getElementById('search');
+        bar.querySelectorAll('.chip').forEach((c) => c.remove());
+        categories.forEach((c) => {
+          const b = document.createElement('button');
+          b.className = 'chip' + (activeCat === c.slug ? ' active' : '');
+          b.textContent = c.name;
+          b.addEventListener('click', () => { activeCat = c.slug; render(); chipBar(); });
+          bar.insertBefore(b, search);
+        });
+        const all = document.createElement('button');
+        all.className = 'chip' + (activeCat === 'all' ? ' active' : '');
+        all.textContent = 'All';
+        all.addEventListener('click', () => { activeCat = 'all'; render(); chipBar(); });
+        bar.insertBefore(all, search);
+      }
+
+      function render() {
+        const grid = document.getElementById('items-grid');
+        const q = query.trim().toLowerCase();
+        const visible = items.filter((i) => {
+          const catOk = activeCat === 'all' || i.categories?.slug === activeCat;
+          const qOk = !q || (i.name + ' ' + (i.description || '')).toLowerCase().includes(q);
+          return catOk && qOk;
+        });
+        if (visible.length === 0) {
+          grid.innerHTML = '<p class="muted">No dishes match your search.</p>';
+          return;
+        }
+        grid.innerHTML = visible.map((item) => `
+          <article class="card">
+            <div class="card-media"><img src="${escapeHtml(item.image_url || '')}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.parentElement.style.background='var(--green-100)'; this.remove()"/></div>
+            <div class="card-body">
+              ${item.is_sample ? '<span class="sample-chip">Example</span>' : ''}
+              <h3>${escapeHtml(item.name)}</h3>
+              <p class="muted">${escapeHtml(item.description || '')}${item.sellers?.name ? ' · ' + escapeHtml(item.sellers.name) : ''}</p>
+              <div class="price-row">
+                <span class="price-usd">${formatUsd(item.price_usd)}<span class="price-zwg">${formatZwg(item.price_zwg)}</span></span>
+                <button class="btn btn-primary btn-add" data-add="${item.id}">Add</button>
+              </div>
+            </div>
+          </article>`).join('');
+      }
+
+      document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-add]');
+        if (!btn) return;
+        const item = items.find((i) => i.id === btn.dataset.add);
+        if (item) addToCart(item);
+      });
+      document.getElementById('search').addEventListener('input', (e) => { query = e.target.value; render(); });
+
+      (async function load() {
+        try {
+          const [data, config] = await Promise.all([fetchMenuData(), fetchConfig()]);
+          categories = data.categories;
+          items = data.items;
+          if (initialCat && categories.some((c) => c.slug === initialCat)) activeCat = initialCat;
+          if (config?.usd_to_zwg_rate) {
+            document.getElementById('menu-sub').textContent =
+              `Fresh food from Kwekwe's kitchens. Prices in USD and ZWG (rate: 1 USD = ${Number(config.usd_to_zwg_rate).toFixed(0)} ZWG).`;
+          }
+          chipBar();
+          render();
+        } catch (err) {
+          console.error(err);
+          document.getElementById('items-grid').innerHTML = '<p class="muted">Could not load the menu right now. Please refresh the page.</p>';
+        }
+      })();
+    </script>
+  </body>
+</html>

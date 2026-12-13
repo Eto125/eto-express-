@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ETO Express — Your food. Your neighbourhood. Delivered.</title>
+    <meta name="description" content="ETO Express delivers food from Kwekwe's kitchens to your door. Chicken & chips, burgers, pizza, traditional meals, snacks and drinks." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main>
+      <section class="hero">
+        <div class="container hero-inner">
+          <span class="tagline-chip">Delivering in Kwekwe, Zimbabwe</span>
+          <h1>Your food. Your neighbourhood. Delivered.</h1>
+          <p>Order from Kwekwe's kitchens — crispy chicken and chips, juicy burgers, hot pizza, home-style traditional meals, snacks and cold drinks, brought straight to your door.</p>
+          <form id="home-search-form" style="display:flex; gap:0.5rem; margin-bottom:1.4rem">
+            <input class="search-input" id="home-search" type="search" placeholder="Search food — e.g. burger, sadza, pizza…" style="background:#fff" />
+            <button class="btn btn-primary" type="submit">Search</button>
+          </form>
+          <div style="display:flex; gap:0.7rem; flex-wrap:wrap">
+            <a class="btn btn-primary" href="menu.html">Order now</a>
+            <a class="btn btn-secondary" href="restaurants.html">See restaurants</a>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2>Food categories</h2>
+              <p>Pick a craving — we'll take it from there.</p>
+            </div>
+          </div>
+          <div class="grid grid-3" id="category-grid">
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="food-section">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 id="food-heading">Popular right now</h2>
+              <p>Tap any dish to see details and order.</p>
+            </div>
+            <a class="btn btn-ghost" href="menu.html">View full menu</a>
+          </div>
+          <div class="grid grid-4" id="popular-grid">
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+            <div class="loading-skeleton"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2>How it works</h2>
+              <p>Three steps and your food is on the way.</p>
+            </div>
+          </div>
+          <div class="grid grid-3">
+            <div class="step">
+              <span class="step-num">1</span>
+              <div><h3>Choose your food</h3><p>Browse categories and local kitchens, then add meals to your cart.</p></div>
+            </div>
+            <div class="step">
+              <span class="step-num">2</span>
+              <div><h3>Checkout</h3><p>Give us your name, phone number and delivery address — pay on delivery.</p></div>
+            </div>
+            <div class="step">
+              <span class="step-num">3</span>
+              <div><h3>We deliver</h3><p>Your order is sent to the kitchen and delivered fresh to your door.</p></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script type="module">
+      import { renderHeader, fetchMenuData, formatUsd, formatZwg, escapeHtml, addToCart, showToast } from './js/shared.js';
+
+      renderHeader('/');
+
+      let items = [];
+
+      const CARD = (item) => `
+        <a class="cat-tile" href="dish.html?id=${item.id}" style="text-decoration:none; color:inherit">
+          <article class="card">
+            <div class="card-media"><img src="${escapeHtml(item.image_url || '')}" alt="${escapeHtml(item.name)}" loading="lazy" onerror="this.parentElement.style.background='var(--green-100)'; this.remove()"/></div>
+            <div class="card-body">
+              ${item.is_sample ? '<span class="sample-chip">Example</span>' : ''}
+              <h3>${escapeHtml(item.name)}</h3>
+              <div class="price-row" style="margin-top:0.3rem">
+                <span class="price-usd">${formatUsd(item.price_usd)}<span class="price-zwg">${formatZwg(item.price_zwg)}</span></span>
+              </div>
+            </div>
+          </article>
+        </a>`;
+
+      async function load() {
+        try {
+          const [{ categories, items }, sellers, config] = await Promise.all([fetchMenuData(), fetchSellers(), fetchConfig()]);
+          window.__etoItems = items;
+
+          document.getElementById('category-grid').innerHTML = categories.map((c) => `
+            <a class="cat-tile" href="menu.html?cat=${encodeURIComponent(c.slug)}">
+              <article class="card">
+                <div class="card-media"><img src="${escapeHtml(c.image_url || '')}" alt="${escapeHtml(c.name)}" loading="lazy" onerror="this.parentElement.style.background='var(--green-100)'; this.remove()"/></div>
+                <div class="card-body"><h3>${escapeHtml(c.name)}</h3><p class="muted">${escapeHtml(c.description || '')}</p></div>
+              </article>
+            </a>`).join('');
+
+          const params = new URLSearchParams(location.search);
+          const q = (params.get('q') || '').trim().toLowerCase();
+          const grid = document.getElementById('popular-grid');
+          if (q) {
+            const matches = items.filter((i) => (i.name + ' ' + (i.description || '')).toLowerCase().includes(q));
+            document.getElementById('food-heading').textContent = `Results for "${q}" (${matches.length})`;
+            grid.className = 'grid grid-3';
+            grid.innerHTML = matches.length
+              ? matches.map(CARD).join('')
+              : '<p class="muted">No dishes match your search. Try "burger", "pizza" or "sadza".</p>';
+          } else {
+            grid.innerHTML = items.slice(0, 8).map(CARD).join('');
+          }
+
+          const form = document.getElementById('home-search-form');
+          form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const term = document.getElementById('home-search').value.trim();
+            if (!term) { showToast('Type what you are craving first.', true); return; }
+            history.replaceState(null, '', '?q=' + encodeURIComponent(term));
+            const matches = items.filter((i) => (i.name + ' ' + (i.description || '')).toLowerCase().includes(term.toLowerCase()));
+            document.getElementById('food-heading').textContent = `Results for "${term}" (${matches.length})`;
+            const g = document.getElementById('popular-grid');
+            g.className = 'grid grid-3';
+            g.innerHTML = matches.length
+              ? matches.map(CARD).join('')
+              : '<p class="muted">No dishes match your search. Try "burger", "pizza" or "sadza".</p>';
+            document.getElementById('food-section').scrollIntoView({ behavior: 'smooth' });
+          });
+        } catch (err) {
+          console.error(err);
+          document.getElementById('category-grid').innerHTML = '<p class="muted">Could not load the menu right now. Please refresh the page.</p>';
+          document.getElementById('popular-grid').innerHTML = '';
+        }
+      }
+      load();
+    </script>
+  </body>
+</html>
